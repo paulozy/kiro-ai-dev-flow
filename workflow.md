@@ -1,6 +1,6 @@
-# AI Agent Development Flow
+# AI Agent Development Flow (Kiro CLI)
 
-Flow de desenvolvimento com Claude Code baseado em práticas reais documentadas
+Flow de desenvolvimento com Kiro CLI baseado em práticas reais documentadas
 por Fabio Akita e guias de Context Engineering da Anthropic.
 
 ---
@@ -19,7 +19,7 @@ Antes de qualquer coisa, isole o agente de IA do seu sistema.
 
 ### Camadas de Proteção (defense in depth)
 
-1. **Sandbox do Claude Code** — permissões built-in
+1. **Allowlist de tools/comandos** — declarada em cada agent JSON (`allowedTools`)
 2. **ai-jail / container** — isolamento de OS
 3. **Git** — rastreamento de toda mudança
 4. **Backup** — snapshots regulares
@@ -41,22 +41,24 @@ mkdir meu-projeto && cd meu-projeto
 git init
 ```
 
-### Criar CLAUDE.md
+### Steering files
 
-Copie o template e adapte:
+As regras da **metodologia** vêm dos arquivos em `~/.kiro/steering/` (instalados por `install.sh`):
+
+- `methodology.md` — propósito da metodologia (o que é o bundle e por quê)
+- `workflow.md` — regras Research → Plan → Implement e anti-patterns
+- `subagents.md` — roster de subagents e guia de delegação
+
+Para descrever **o seu projeto**, copie os templates de `templates/steering/` para o `.kiro/steering/` do seu repo e preencha:
 
 ```bash
-cp /path/to/CLAUDE.md.template ./CLAUDE.md
+cd ~/seu-projeto
+mkdir -p .kiro/steering
+cp ~/kiro-ai-dev-flow/templates/steering/*.md .kiro/steering/
+# edite product.md, tech.md, structure.md com as informações do seu projeto
 ```
 
-Edite preenchendo:
-
-- Stack tecnológica
-- Convenções de código
-- Regras de teste
-- Foco atual
-
-O CLAUDE.md é uma **especificação viva** — atualize-o conforme o projeto evolui.
+Os três templates seguem os nomes canônicos do Kiro (`product.md`, `tech.md`, `structure.md`). O Kiro carrega steering global (a metodologia) + steering local (o seu projeto) na mesma sessão, sem conflito de nome.
 
 ---
 
@@ -67,149 +69,128 @@ O CLAUDE.md é uma **especificação viva** — atualize-o conforme o projeto ev
 **Objetivo**: Entender o problema antes de escrever qualquer código.
 
 ```
-> Pesquise como [X funciona] neste projeto.
-> Quais arquivos são afetados por [Y]?
-> Mapeie o fluxo de dados de [A] até [B].
+@research como funciona [X] neste projeto
+@research quais arquivos são afetados por [Y]
+@research mapeie o fluxo de dados de [A] até [B]
 ```
+
+O prompt delega ao subagent `researcher` (que tem memória persistente via MCP `agent-memory` — fica melhor a cada sessão).
 
 **Regras**:
 
-- Use subagents para pesquisas exploratórias (preserva contexto principal)
+- Use o subagent — preserva o contexto principal
 - Revise os resultados — este é o ponto de maior alavancagem humana
 - Se a pesquisa está fundamentalmente errada, reinicie com contexto limpo
 
 ### Fase 2: Plan (Planejamento)
 
-**Objetivo**: Especificação detalhada antes da implementação.
+**Objetivo**: Especificação detalhada antes da implementação, materializada como Kiro Spec versionável.
 
 ```
-> Crie um plano para implementar [feature].
-> Liste os arquivos que serão criados/modificados.
-> Defina a estratégia de testes.
+@plan adicionar login OAuth2 com Google
 ```
 
-**O plano deve conter**:
+O prompt:
 
-- Passos exatos de implementação
-- Arquivos afetados
-- Estratégia de verificação (testes)
-- Riscos e edge cases
+1. Delega ao `architect` para pesquisar soluções estabelecidas (web + Context7 MCP)
+2. Cria `.kiro/specs/<feature-slug>/`:
+   - `requirements.md` — o que a feature precisa fazer, critérios de aceitação, edge cases
+   - `design.md` — abordagem escolhida, arquivos afetados, fluxo de dados, riscos
+   - `tasks.md` — lista ordenada de tarefas, fase por fase
+3. Espera aprovação humana antes de qualquer código
 
 **Regras**:
 
-- O humano revisa e aprova o plano antes de executar
-- Itere no plano até estar satisfeito
+- O humano revisa e aprova o Spec antes de executar
+- Itere no Spec até estar satisfeito
 - Um plano ruim gera milhares de linhas de código ruins
 
 ### Fase 3: Implement (Implementação)
 
-**Objetivo**: Executar o plano aprovado.
+**Objetivo**: Executar o Spec aprovado, fase por fase.
 
 ```
-> Implemente a fase 1 do plano.
-> Rode os testes após cada mudança.
+@implement
 ```
+
+O prompt consome `tasks.md` do Spec ativo e:
+
+- Implementa **uma tarefa por vez**
+- Após cada tarefa, delega ao `test-runner`
+- Se os testes falharem, corrige antes de avançar
+- Ao final, delega ao `code-reviewer`
 
 **Regras**:
 
 - Execute fase por fase, não tudo de uma vez
 - Teste após cada fase
-- Compacte status de volta no plano para tasks complexas
-- Mantenha contexto entre 40-60% — não encha a janela
+- Mantenha contexto entre 40-60%
+- Não commite no `@implement` — `@commit` é um passo separado
 
 ---
 
 ## 3. Subagents (Agentes Especializados)
 
-Subagents são agentes de IA especializados que rodam em contexto isolado.
-Cada um tem seu próprio system prompt, ferramentas permitidas e modelo.
+Subagents rodam em contexto isolado. Cada um tem seu próprio system prompt, tool allowlist e modelo.
 
-### Como funcionam
+### Como funcionam no Kiro CLI
 
-- São arquivos `.md` com frontmatter YAML
-- `~/.claude/agents/` → disponível em todos os projetos
-- `.claude/agents/` → específico do projeto (versionável no git)
-- Claude decide quando delegar baseado na `description` do agent
+- Arquivos `.json` em `~/.kiro/agents/` (global) ou `.kiro/agents/` (por projeto, versionável no git)
+- O Kiro decide quando delegar baseado na `description` do agent
 - Você pode pedir explicitamente: "use o researcher para..."
 
 ### Agents configurados
 
-| Agent | Modelo | Ferramentas | Memória | Quando usar |
-|-------|--------|-------------|---------|-------------|
-| `architect` | sonnet | Read-only + Web + Context7 | Sim (user) | Antes de implementar, pesquisar solução certa |
-| `researcher` | haiku | Read-only | Sim (user) | Mapear codebase, arquivos e convenções |
-| `test-runner` | haiku | Bash + Read (bypassPermissions) | Não | Rodar testes sem interrupção |
-| `code-reviewer` | sonnet | Read-only | Sim (user) | Revisar qualidade após mudanças |
-| `debugger` | sonnet | Read-only + Bash | Não | Diagnosticar bugs e root causes |
-| `doc-writer` | haiku | Read + Write | Não | Criar/atualizar documentação |
-| `committer` | haiku | Bash + Read | Não | Criar commits descritivos |
+| Agent | Modelo | Tools | Memória | Quando usar |
+|-------|--------|-------|---------|-------------|
+| `architect` | opus | read + web + context7 | sim (MCP) | Antes de implementar — pesquisar solução certa |
+| `researcher` | sonnet | read + shell | sim (MCP) | Mapear codebase, arquivos e convenções |
+| `test-runner` | haiku | shell + read | não | Rodar testes sem interrupção |
+| `code-reviewer` | opus | read + git | sim (MCP) | Revisar qualidade após mudanças |
+| `debugger` | sonnet | read + shell | não | Diagnosticar bugs e root causes |
+| `doc-writer` | sonnet | read + write | não | Criar/atualizar documentação |
+| `committer` | haiku | shell (git) | não | Criar commits convencionais |
 
-### Anatomia de um subagent
+### Anatomia de um subagent (Kiro JSON)
 
-```markdown
----
-name: researcher
-description: Quando usar este agent (Claude lê isso para decidir)
-tools: Read, Grep, Glob, Bash       # Ferramentas permitidas
-model: haiku                         # haiku | sonnet | opus | inherit
-memory: user                         # user | project | local
-background: false                    # true = roda em paralelo
-permissionMode: default              # default | acceptEdits | dontAsk | plan
-hooks:                               # hooks específicos deste agent
-  PreToolUse:
-    - matcher: "Bash"
-      hooks:
-        - type: command
-          command: "./scripts/validate.sh"
----
-
-System prompt do agent vai aqui em Markdown.
+```json
+{
+  "name": "researcher",
+  "description": "Quando usar este agent (Kiro lê isso para auto-delegação)",
+  "model": "claude-sonnet-4-6",
+  "tools": ["read", "shell"],
+  "allowedTools": ["read:*", "shell:rg *", "shell:find *"],
+  "mcpServers": ["agent-memory"],
+  "systemPrompt": "Você é..."
+}
 ```
 
 ### Campos importantes
 
 | Campo | O que faz |
 |-------|-----------|
-| `tools` | Allowlist — quais ferramentas o agent pode usar |
-| `disallowedTools` | Denylist — ferramentas bloqueadas |
-| `model` | Qual modelo LLM usa (controla custo e capacidade) |
-| `memory` | Diretório persistente entre sessões (aprende ao longo do tempo) |
-| `background` | Se `true`, roda em paralelo sem bloquear a conversa |
-| `isolation: worktree` | Roda num git worktree isolado |
-| `skills` | Skills pré-carregadas no contexto do agent |
-| `hooks` | Hooks que rodam apenas enquanto este agent está ativo |
-| `maxTurns` | Limite de turnos antes de parar |
+| `tools` | Categorias de ferramentas permitidas |
+| `allowedTools` | Allowlist granular (padrões com `*`) |
+| `model` | ID do modelo LLM (controla custo e capacidade) |
+| `mcpServers` | MCP servers acessíveis ao agent |
+| `systemPrompt` | Instruções base, em texto livre |
 
-### Modelos e quando usar cada um
+### Modelos e quando usar
 
 | Modelo | Custo | Velocidade | Use para |
 |--------|-------|-----------|----------|
-| **haiku** | Baixo | Rápido | Pesquisa, testes, buscas simples |
-| **sonnet** | Médio | Médio | Code review, análise, implementação moderada |
-| **opus** | Alto | Lento | Arquitetura, raciocínio complexo |
-| **inherit** | (herda) | (herda) | Quando quer o mesmo modelo da sessão principal |
+| **haiku** | Baixo | Rápido | Pesquisa simples, testes, commits |
+| **sonnet** | Médio | Médio | Code review leve, implementação, docs |
+| **opus** | Alto | Lento | Arquitetura, raciocínio complexo, review profundo |
 
-### Como criar novos agents
+### Memória persistente via MCP
 
-```bash
-# Via interface interativa (recomendado)
-/agents
+O Kiro CLI não tem `memory: user` nativo. Os agents que precisam de memória (`architect`, `researcher`, `code-reviewer`) usam o MCP server `agent-memory`:
 
-# Ou crie o arquivo manualmente
-~/.claude/agents/meu-agent.md
+- No início da tarefa, chamam `memory_search` com o tópico
+- Após decisões importantes, chamam `memory_append` para persistir
 
-# Ou via CLI (temporário, só para a sessão)
-claude --agents '{"meu-agent": {"description": "...", "prompt": "...", "model": "haiku"}}'
-```
-
-### Memória persistente
-
-Agents com `memory: user` mantêm um diretório em `~/.claude/agent-memory/<nome>/`
-que sobrevive entre sessões. Útil para:
-
-- Acumular conhecimento sobre padrões do projeto
-- Lembrar decisões arquiteturais
-- Melhorar ao longo do tempo com experiência
+A configuração do MCP vive em `~/.kiro/settings/mcp.json`.
 
 ---
 
@@ -226,8 +207,7 @@ que sobrevive entre sessões. Útil para:
 
 #### Delegar a subagents
 
-Output verboso (testes, logs, pesquisa extensa) fica isolado no contexto do
-subagent. Apenas o resumo volta para a conversa principal.
+Output verboso (testes, logs, pesquisa extensa) fica isolado no contexto do subagent. Apenas o resumo volta para a conversa principal.
 
 #### Sessões focadas
 
@@ -235,14 +215,16 @@ subagent. Apenas o resumo volta para a conversa principal.
 - Contexto limpo para cada unidade de trabalho
 - Não tente resolver tudo numa sessão gigante
 
-#### Documentos de contexto
+#### Kiro Specs como contexto durável
 
 ```
-docs/
-├── architecture.md    # Decisões que não mudam toda hora
-├── plan.md           # Plano atual (vive e morre com a feature)
-└── research/         # Notas de pesquisa por tópico
+.kiro/specs/<feature>/
+├── requirements.md   # o que a feature deve fazer
+├── design.md         # como será feita
+└── tasks.md          # passo a passo executável
 ```
+
+Specs ficam versionados no git — você pode reabrir uma feature semanas depois com todo o contexto preservado.
 
 ---
 
@@ -259,10 +241,8 @@ docs/
 
 ### Padrão
 
-```bash
-# Após cada implementação
-> Rode os testes.
-> Se falhar, corrija antes de avançar.
+```
+@implement   # cada fase delega automaticamente ao test-runner
 ```
 
 ---
@@ -282,7 +262,7 @@ Deploy → Usuários reais → Casos não previstos → Fix/Evolve → Deploy �
 - A implementação inicial é um **ponto de partida**, não o produto final
 - Feedback real gera trabalho que nenhum planejamento prevê
 - Cada iteração melhora a qualidade e a robustez
-- O CLAUDE.md evolui junto com o projeto
+- Os steering files evoluem junto com o projeto
 
 ---
 
@@ -293,6 +273,7 @@ Deploy → Usuários reais → Casos não previstos → Fix/Evolve → Deploy �
 | One-shot prompt   | Problemas complexos precisam de iteração     |
 | Encher o contexto | Degrada qualidade do output progressivamente |
 | Pular pesquisa    | Implementação sem entendimento = retrabalho  |
+| Pular o Spec      | Plano ruim → código ruim em escala           |
 | Ignorar testes    | Impossível iterar com confiança              |
 | Over-engineering  | Resolva o problema atual, não o imaginário   |
 | Confiar cegamente | O humano é o arquiteto, a IA é o executor    |
@@ -304,13 +285,13 @@ Deploy → Usuários reais → Casos não previstos → Fix/Evolve → Deploy �
 
 ```
 [ ] Ambiente sandboxed e seguro
-[ ] CLAUDE.md atualizado com foco atual
-[ ] Pesquisa feita e revisada
-[ ] Plano criado e aprovado
-[ ] Implementação fase por fase
+[ ] Steering files carregados (verificar com Kiro)
+[ ] @research feita e revisada
+[ ] @plan executado, Spec criado e aprovado
+[ ] @implement fase por fase
 [ ] Testes passando após cada fase
-[ ] Commit com mensagem descritiva
-[ ] CLAUDE.md atualizado se necessário
+[ ] @review sem findings críticos
+[ ] @commit com mensagem descritiva
 ```
 
 ---

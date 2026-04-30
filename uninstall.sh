@@ -2,9 +2,9 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "$0")" && pwd)"
-CLAUDE_DIR="$HOME/.claude"
+KIRO_DIR="$HOME/.kiro"
 
-echo "ai-dev-flow uninstaller"
+echo "kiro-ai-dev-flow uninstaller"
 echo ""
 
 unlink_file() {
@@ -18,34 +18,41 @@ unlink_file() {
     current="$(readlink "$dst")"
     if [ "$current" = "$src" ]; then
       rm "$dst"
-      echo "  removed $name"
-      # restore backup if exists
-      if [ -f "${dst}.bak" ]; then
+      echo "  removed  $name"
+      if [ -e "${dst}.bak" ]; then
         mv "${dst}.bak" "$dst"
         echo "  restored $name from backup"
       fi
       return
     fi
   fi
-  echo "  skip   $name (not managed by ai-dev-flow)"
+  echo "  skip     $name (not managed by kiro-ai-dev-flow)"
 }
 
 echo "agents:"
-for f in "$REPO_DIR"/agents/*.md; do
+for f in "$REPO_DIR"/.kiro/agents/*.json; do
   [ -f "$f" ] || continue
-  unlink_file "$f" "$CLAUDE_DIR/agents/$(basename "$f")"
+  unlink_file "$f" "$KIRO_DIR/agents/$(basename "$f")"
 done
 
 echo ""
-echo "commands:"
-for f in "$REPO_DIR"/commands/*.md; do
+echo "steering:"
+for f in "$REPO_DIR"/.kiro/steering/*.md; do
   [ -f "$f" ] || continue
-  unlink_file "$f" "$CLAUDE_DIR/commands/$(basename "$f")"
+  unlink_file "$f" "$KIRO_DIR/steering/$(basename "$f")"
 done
 
 echo ""
-echo "CLAUDE.md:"
-unlink_file "$REPO_DIR/.CLAUDE.md.rendered" "$CLAUDE_DIR/CLAUDE.md"
+echo "prompts:"
+for f in "$REPO_DIR"/.kiro/prompts/*.md; do
+  [ -f "$f" ] || continue
+  unlink_file "$f" "$KIRO_DIR/prompts/$(basename "$f")"
+done
+
+echo ""
+echo "mcp servers:"
+echo "  mcp.json was merged into $KIRO_DIR/settings/mcp.json — review and edit manually."
+echo "  a backup may exist at $KIRO_DIR/settings/mcp.json.bak"
 
 echo ""
 echo "done."
